@@ -646,10 +646,10 @@ async function loadAll() {
     // Each table fetches independently — one failure won't block the others
     const [members, bookings, blocks, announcements, waitlist] = await Promise.all([
       safeFetch('members',       { filter: '?order=name.asc' }),
-      safeFetch('bookings',      { filter: '?order=slot_date.asc,slot_time.asc' }),
+      safeFetch('bookings',      { filter: `?slot_date=gte.${(()=>{const d=new Date();d.setDate(d.getDate()-14);return d.toISOString().split('T')[0]})()}&order=slot_date.asc,slot_time.asc&limit=5000` }),
       safeFetch('blocked_slots', { filter: '?order=block_date.asc' }),
       safeFetch('announcements', { filter: '?order=created_at.desc' }),
-      safeFetch('waitlist',      { filter: '?order=slot_date.asc,slot_time.asc,created_at.asc' }),
+      safeFetch('waitlist',      { filter: `?slot_date=gte.${(()=>{const d=new Date();d.setDate(d.getDate()-14);return d.toISOString().split('T')[0]})()}&order=slot_date.asc,slot_time.asc,created_at.asc&limit=5000` }),
     ]);
 
     // GUARD: Supabase RLS may return HTTP 200 + [] when SELECT is blocked.
