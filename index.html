@@ -8,6 +8,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Gym Tonic · Bukit Batok</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Poppins:wght@600;700;800;900&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <style>
 :root {
   --navy:#0d1f3c; --navy-mid:#1a3560; --navy-light:#24478a;
@@ -118,6 +119,7 @@ td{padding:5px 3px;text-align:center;border:1px solid #e8eaf0;vertical-align:top
 .admin-table td{padding:8px 10px;border-bottom:1px solid var(--cream-dark);vertical-align:middle;}
 .admin-table tr:hover td{background:#f5f7fa;}
 .wl-badge{display:inline-block;padding:2px 8px;background:var(--red);color:#fff;border-radius:20px;font-size:11px;font-weight:700;}
+.member-dd-item:hover{background:#e8f5e9!important;}
 .pill-booked{display:inline-block;padding:3px 10px;background:var(--navy);color:#fff;border-radius:20px;font-size:11px;font-weight:700;}
 .pill-full{display:inline-block;padding:3px 10px;background:var(--red);color:#fff;border-radius:20px;font-size:11px;font-weight:700;}
 .pill-open{display:inline-block;padding:3px 10px;background:#1b5e20;color:#fff;border-radius:20px;font-size:11px;font-weight:700;}
@@ -177,7 +179,13 @@ td{padding:5px 3px;text-align:center;border:1px solid #e8eaf0;vertical-align:top
   <div class="card">
     <h3 id="lbl-select-member">Select Your Name</h3>
     <label id="lbl-name">Name</label>
-    <select id="member-select"><option value="">-- Select --</option></select>
+    <div style="position:relative">
+      <input type="text" id="member-search" autocomplete="off" placeholder="Type your name to search..."
+        style="width:100%;box-sizing:border-box;padding:12px 14px;border:1.5px solid #ccc;border-radius:8px;font-size:15px;font-family:Nunito,sans-serif;outline:none;"
+        oninput="filterLoginDropdown()" onfocus="showMemberDropdown()" onblur="hideMemberDropdown()">
+      <input type="hidden" id="member-select" value="">
+      <div id="member-dropdown" style="display:none;position:absolute;left:0;right:0;top:100%;background:#fff;border:1.5px solid #1a5c45;border-top:none;border-radius:0 0 8px 8px;max-height:200px;overflow-y:auto;z-index:999;box-shadow:0 4px 12px rgba(0,0,0,.15)"></div>
+    </div>
     <label id="lbl-pass">Password</label>
     <input type="password" id="member-pass" placeholder="Enter your password">
     <button onclick="loginMember()" id="btn-login" style="width:100%;padding:14px;background:#1a5c45;color:#fff;border:none;border-radius:8px;font-size:16px;font-weight:700;font-family:Nunito,sans-serif;cursor:pointer;">Login / Unlock</button>
@@ -193,12 +201,13 @@ td{padding:5px 3px;text-align:center;border:1px solid #e8eaf0;vertical-align:top
     </div>
     <div class="card">
       <h3 id="lbl-book-slot">Book a Slot</h3>
-      <div style="display:flex;gap:8px;margin-bottom:10px">
-        <div id="wbtn-this" class="mbtn active" onclick="selectBookMonth('this')">This Month</div>
-        <div id="wbtn-next" class="mbtn" onclick="selectBookMonth('next')">Next Month</div>
+      <div style="display:flex;gap:8px;margin-bottom:10px;align-items:center;flex-wrap:wrap">
+        <div class="mbtn" onclick="shiftBookWeek(-1)">◀ Prev</div>
+        <div class="mbtn active" onclick="goToThisWeek()">This Week</div>
+        <div class="mbtn" onclick="shiftBookWeek(1)">Next ▶</div>
       </div>
-      <div id="book-month-label" style="font-size:13px;font-weight:700;color:var(--jade-dark);margin-bottom:10px;"></div>
-      <div id="book-grid"></div>
+      <div id="book-week-label" style="font-size:13px;font-weight:700;color:var(--jade-dark);margin-bottom:10px;"></div>
+      <div id="book-grid" style="overflow-x:auto"></div>
     </div>
   </div>
 </div>
@@ -244,6 +253,9 @@ td{padding:5px 3px;text-align:center;border:1px solid #e8eaf0;vertical-align:top
 <!-- ADMIN -->
 
 <div id="section-admin" class="section">
+  <!-- Admin Alerts Banner -->
+  <div id="admin-alerts-banner" style="display:none;margin-bottom:14px"></div>
+
   <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px">
     <div class="admin-tab active" onclick="showAdminTab('announcements',this)">📢 Announcements</div>
     <div class="admin-tab" onclick="showAdminTab('bookings',this)">📋 Bookings</div>
@@ -454,10 +466,16 @@ td{padding:5px 3px;text-align:center;border:1px solid #e8eaf0;vertical-align:top
 <div class="section" id="section-info">
   <div class="card">
     <h3>🕐 Operation Hours</h3>
-    <div class="info-row"><span class="info-label">Monday – Friday</span><span class="info-value">8:30am – 4:20pm</span></div>
+    <div class="info-row"><span class="info-label">Monday – Friday</span><span class="info-value">8:30am – 4:35pm</span></div>
     <div class="info-row"><span class="info-label">Saturday</span><span class="info-value">8:30am – 11:00am</span></div>
     <div class="info-row"><span class="info-label">Sunday &amp; Public Holidays</span><span class="info-value" style="color:var(--red)">Closed</span></div>
     <div class="info-box navy" style="margin-top:10px;">Last session starts at the last listed time slot. Please arrive on time.</div>
+  </div>
+  <div class="card" style="text-align:center">
+    <h3>📱 Scan to Open App</h3>
+    <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px;">Scan this QR code with your phone to open the booking app directly.</p>
+    <div id="qr-code" style="display:inline-block;padding:12px;background:#fff;border-radius:10px;border:2px solid var(--jade)"></div>
+    <p style="font-size:11px;color:var(--text-muted);margin-top:10px;word-break:break-all;">https://tzuchi-singapore.github.io/Bukit-Batok-Gym-Booking-App/</p>
   </div>
   <div class="card">
     <h3>📋 Booking Rules</h3>
@@ -534,7 +552,7 @@ td{padding:5px 3px;text-align:center;border:1px solid #e8eaf0;vertical-align:top
 const SUPABASE_URL = 'https://uwhfqjgjcknblefakyed.supabase.co';
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InV3aGZxamdqY2tuYmxlZmFreWVkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzMwNTQxMTUsImV4cCI6MjA4ODYzMDExNX0.XyEWi2f8h-h0G6PV8LRr4qMkUFfZTDX061Y8DChy9go';
 const ADMIN_PASSWORD = 'tzuchi.123';
-const TIMES_WEEKDAY  = ['8:30am','9:20am','10:10am','11:00am','1:00pm','1:50pm','2:40pm','3:30pm','4:20pm'];
+const TIMES_WEEKDAY  = ['8:30am','9:20am','10:10am','11:00am','1:15pm','2:05pm','2:55pm','3:45pm','4:35pm'];
 const TIMES_SATURDAY = ['8:30am','9:20am','10:10am','11:00am'];
 const DAYS_FULL  = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 const DAYS_SHORT = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
@@ -791,6 +809,8 @@ function logoutMember() {
   currentMember = null;
   document.getElementById('member-info-section').style.display = 'none';
   document.getElementById('member-pass').value = '';
+  const ms = document.getElementById('member-search'); if (ms) ms.value = '';
+  const msel = document.getElementById('member-select'); if (msel) msel.value = '';
   document.getElementById('lbl-login-first').style.display = 'block';
   document.getElementById('my-month-sel').style.display = 'none';
   document.getElementById('my-bookings-list').innerHTML = '';
@@ -815,10 +835,7 @@ function updateMemberInfo() {
       : (lang === 'zh' ? '普通会员' : 'Normal');
 }
 function populateMemberDropdowns() {
-  const sel = document.getElementById('member-select'), cur = sel.value;
-  sel.innerHTML = '<option value="">-- Select --</option>';
-  allMembers.forEach(m => { sel.innerHTML += `<option value="${m.id}">${m.name}</option>`; });
-  sel.value = cur;
+  // Update hidden select (used for admin dropdowns compatibility)
   ['admin-filter-member','admin-add-member','mia-member-select','bulk-member'].forEach(id => {
     const el = document.getElementById(id); if (!el) return;
     const v = el.value;
@@ -828,109 +845,216 @@ function populateMemberDropdowns() {
   });
 }
 
-// ===================== BOOK GRID =====================
+// ===================== SEARCHABLE MEMBER INPUT =====================
+let _memberDropdownTimeout = null;
+function filterLoginDropdown() {
+  const q = (document.getElementById('member-search')?.value || '').toLowerCase().trim();
+  const dd = document.getElementById('member-dropdown');
+  if (!dd) return;
+  document.getElementById('member-select').value = ''; // clear selection when typing
+  const filtered = allMembers.filter(m => m.name.toLowerCase().includes(q));
+  if (!filtered.length) {
+    dd.innerHTML = '<div style="padding:10px 14px;color:#999;font-size:13px;">No match found</div>';
+  } else {
+    dd.innerHTML = filtered.map(m =>
+      `<div class="member-dd-item" data-id="${m.id}" data-name="${m.name}"
+        style="padding:10px 14px;cursor:pointer;font-size:14px;border-bottom:1px solid #f0f0f0;"
+        onmousedown="selectMemberItem('${m.id}','${m.name.replace(/'/g,"\\'")}')">
+        ${m.name}
+      </div>`
+    ).join('');
+  }
+  dd.style.display = 'block';
+}
+function showMemberDropdown() {
+  filterLoginDropdown();
+}
+function hideMemberDropdown() {
+  setTimeout(() => {
+    const dd = document.getElementById('member-dropdown');
+    if (dd) dd.style.display = 'none';
+  }, 200);
+}
+function selectMemberItem(id, name) {
+  document.getElementById('member-select').value = id;
+  document.getElementById('member-search').value = name;
+  const dd = document.getElementById('member-dropdown');
+  if (dd) dd.style.display = 'none';
+}
+
+// ===================== BOOK GRID (WEEK VIEW) =====================
+let bookWeekOffset = 0; // 0 = this week, 1 = next week, etc.
+
+function getWeekStart(offset) {
+  const today = new Date();
+  const dow = today.getDay(); // 0=Sun
+  const mon = new Date(today);
+  mon.setDate(today.getDate() - (dow === 0 ? 6 : dow - 1) + offset * 7);
+  mon.setHours(0,0,0,0);
+  return mon;
+}
+
+function shiftBookWeek(delta) {
+  bookWeekOffset += delta;
+  renderBookGrid();
+}
+function goToThisWeek() {
+  bookWeekOffset = 0;
+  renderBookGrid();
+}
+
 function selectBookMonth(w) {
-  bookMonth = w;
-  document.getElementById('wbtn-this').className = 'mbtn' + (w === 'this' ? ' active' : '');
-  document.getElementById('wbtn-next').className = 'mbtn' + (w === 'next' ? ' active' : '');
+  // Legacy compat - map to week offset
+  bookWeekOffset = w === 'next' ? 1 : 0;
   renderBookGrid();
 }
 function renderBookGrid() {
   const container = document.getElementById('book-grid');
-  const lbl = document.getElementById('book-month-label');
+  const lbl = document.getElementById('book-week-label');
   if (!currentMember) { container.innerHTML = ''; return; }
-  lbl.textContent = monthLabel(bookMonth);
 
-  const dates = getMonthDates(bookMonth);
   const now = new Date();
   const todayStr = fmtDate(now);
-  let html = '';
 
-  dates.forEach(date => {
-    const ds  = fmtDate(date);
-    const dow = date.getDay();
-    const times = getTimesForDay(date);
-    const dayBlock = allBlocks.find(b => b.block_date === ds && !b.block_time);
-    const isToday  = ds === todayStr;
-    const isSat    = dow === 6;
+  // Build Mon–Sat for the selected week
+  const weekStart = getWeekStart(bookWeekOffset);
+  const weekDates = [];
+  for (let i = 0; i < 6; i++) { // Mon=0 … Sat=5
+    const d = new Date(weekStart);
+    d.setDate(weekStart.getDate() + i);
+    weekDates.push(d);
+  }
+  const weekEnd = weekDates[5];
+  const fmtShort = d => d.toLocaleDateString('en-SG', { day:'numeric', month:'short' });
+  lbl.textContent = `${fmtShort(weekStart)} – ${fmtShort(weekEnd)} ${weekEnd.getFullYear()}`;
 
-    let hc = 'month-day-header';
-    if (isToday) hc += ' today-hdr';
-    else if (isSat) hc += ' sat-hdr';
+  // Collect all unique times across weekdays + Saturday
+  const weekdayTimes = TIMES_WEEKDAY;
+  const satTimes = TIMES_SATURDAY;
+  const allTimes = [...new Set([...weekdayTimes, ...satTimes])];
+  // Sort by 24h value
+  allTimes.sort((a, b) => to24(a).localeCompare(to24(b)));
 
-    html += `<div class="month-day-block">
-      <div class="${hc}">${DAYS_FULL[dow]}, ${ds}${isToday ? ' 🌟' : ''}</div>`;
+  // Pre-compute weekly booking count for limit display
+  const weekDateStrs = weekDates.map(d => fmtDate(d));
+  const myWeekBks = allBookings.filter(b =>
+    String(b.member_id) === String(currentMember.id) && weekDateStrs.includes(b.slot_date) && !b.is_mia
+  );
+  const maxPerWeek = currentMember.member_type === 'maintenance' ? 2 : 3;
+  const weekFull = myWeekBks.length >= maxPerWeek;
 
-    if (dayBlock) {
-      html += `<div class="slot-row"><span style="font-size:12px;color:#999">🚫 Blocked: ${dayBlock.reason}</span></div>`;
-    } else {
-      // Pre-compute this member's bookings for this day and week
-      const myDayBks  = allBookings.filter(b => String(b.member_id) === String(currentMember.id) && b.slot_date === ds && !b.is_mia);
-      const weekDates = getWeekDatesFor(ds);
-      const myWeekBks = allBookings.filter(b => String(b.member_id) === String(currentMember.id) && weekDates.includes(b.slot_date) && !b.is_mia);
-      const maxPerWeek = currentMember.member_type === 'maintenance' ? 2 : 3;
-      const weekFull   = myWeekBks.length >= maxPerWeek;
-      const dayFull    = myDayBks.length >= 1; // 1 per day max
+  // Build grid: header row + time rows
+  // Columns: Time label | Mon | Tue | Wed | Thu | Fri | Sat
+  let html = `<table style="width:100%;border-collapse:collapse;min-width:420px;font-size:12px;">
+    <thead><tr>
+      <th style="padding:6px 4px;background:var(--navy);color:var(--gold-light);text-align:center;width:52px;position:sticky;left:0;z-index:2;">Time</th>`;
 
-      times.forEach(t => {
-        const slotBlock = allBlocks.find(b => b.block_date === ds && b.block_time === t);
-        const slotBks   = allBookings.filter(b => b.slot_date === ds && b.slot_time === t);
-        const count     = slotBks.length;
-        const myBk      = slotBks.find(b => String(b.member_id) === String(currentMember.id));
-
-        // Waitlist for this slot
-        const slotWl    = allWaitlist.filter(w => w.slot_date === ds && w.slot_time === t);
-        const myWl      = slotWl.find(w => String(w.member_id) === String(currentMember.id));
-        const myWlPos   = myWl ? slotWl.findIndex(w => String(w.member_id) === String(currentMember.id)) + 1 : 0;
-        const wlCount   = slotWl.length;
-
-        // Check if slot is past (close 5 min before)
-        const slotDT  = new Date(`${ds}T${to24(t)}`);
-        const isPast  = now >= new Date(slotDT.getTime() - 5 * 60000);
-
-        html += `<div class="slot-row">
-          <span class="slot-time">${t}</span>
-          <span class="slot-cnt">${count}/${MAX_PER_SLOT}${wlCount > 0 ? ` <span style="color:#ff9800;font-size:10px">(+${wlCount}⏳)</span>` : ''}</span>`;
-
-        if (slotBlock) {
-          html += `<span style="font-size:11px;color:#999">🚫 ${slotBlock.reason}</span>`;
-        } else if (isPast) {
-          html += `<span style="font-size:11px;color:#bbb">Closed</span>`;
-        } else if (myBk) {
-          // Member already booked this slot – show cancel if ≥ 12hrs before
-          const canCancel = now < new Date(slotDT.getTime() - 12 * 60 * 60000);
-          html += canCancel
-            ? `<button onclick="cancelBooking('${myBk.id}')" style="font-size:12px;padding:5px 10px;background:#c0392b;color:#fff;border:none;border-radius:6px;font-weight:700;cursor:pointer;">Cancel ✕</button>`
-            : `<span style="font-size:11px;color:var(--jade-dark);font-weight:700">✅ Booked</span>`;
-        } else if (myWl) {
-          // Member is on waitlist for this slot
-          const canCancelWl = now < new Date(slotDT.getTime() - 12 * 60 * 60000);
-          html += `<span class="wl-badge">⏳ #${myWlPos} Waitlist</span>`;
-          if (canCancelWl) {
-            html += `&nbsp;<button class="wl-cancel-btn" onclick="cancelWaitlist('${myWl.id}')">✕</button>`;
-          }
-        } else if (count >= MAX_PER_SLOT) {
-          // Slot full – show waitlist button (if member can still join based on day/week rules)
-          if (!dayFull && !weekFull) {
-            html += `<button class="wl-btn" onclick="joinWaitlist('${ds}','${t}')">⏳ Waitlist</button>`;
-          } else if (dayFull) {
-            html += `<span style="font-size:11px;color:#f39c12;font-weight:700">1/day max</span>`;
-          } else {
-            html += `<span style="font-size:11px;color:#f39c12;font-weight:700">${maxPerWeek}/wk max</span>`;
-          }
-        } else if (dayFull) {
-          html += `<span style="font-size:11px;color:#f39c12;font-weight:700">1/day max</span>`;
-        } else if (weekFull) {
-          html += `<span style="font-size:11px;color:#f39c12;font-weight:700">${maxPerWeek}/wk max</span>`;
-        } else {
-          html += `<button onclick="bookSlot('${ds}','${t}')" style="font-size:12px;padding:5px 10px;background:#1a5c45;color:#fff;border:none;border-radius:6px;font-weight:700;cursor:pointer;">Book ➕</button>`;
-        }
-        html += '</div>';
-      });
-    }
-    html += '</div>';
+  weekDates.forEach((d, i) => {
+    const ds = fmtDate(d);
+    const dow = d.getDay();
+    const isToday = ds === todayStr;
+    const isSun = dow === 0;
+    const isSat = dow === 6;
+    const dayName = DAYS_SHORT[dow];
+    const dateNum = d.getDate();
+    const bg = isToday ? '#1a5c45' : (isSat ? '#1a3560' : 'var(--navy)');
+    const isClosed = isSun; // shouldn't appear but just in case
+    html += `<th style="padding:6px 2px;background:${bg};color:${isToday?'#ffd700':'var(--gold-light)'};text-align:center;min-width:62px;">
+      ${dayName}<br><span style="font-size:10px;font-weight:400">${dateNum}</span>${isToday ? '<br><span style="font-size:9px">Today</span>' : ''}
+    </th>`;
   });
-  container.innerHTML = html || '<p style="color:#888;font-size:13px">No dates available.</p>';
+  html += '</tr></thead><tbody>';
+
+  allTimes.forEach(t => {
+    html += `<tr>
+      <td style="padding:5px 3px;background:#f8f8f8;text-align:center;font-weight:700;font-size:11px;color:var(--navy);position:sticky;left:0;z-index:1;border-bottom:1px solid #e8e8e8;">${t}</td>`;
+
+    weekDates.forEach(d => {
+      const ds = fmtDate(d);
+      const dow = d.getDay();
+      const isSun = dow === 0;
+      const times = getTimesForDay(d);
+
+      if (isSun || !times.includes(t)) {
+        // Not a valid slot for this day
+        html += `<td style="background:#f0f0f0;border-bottom:1px solid #e8e8e8;"></td>`;
+        return;
+      }
+
+      const dayBlock = allBlocks.find(b => b.block_date === ds && !b.block_time);
+      const slotBlock = allBlocks.find(b => b.block_date === ds && b.block_time === t);
+      const slotBks = allBookings.filter(b => b.slot_date === ds && b.slot_time === t);
+      const count = slotBks.length;
+      const myBk = slotBks.find(b => String(b.member_id) === String(currentMember.id));
+      const slotWl = allWaitlist.filter(w => w.slot_date === ds && w.slot_time === t);
+      const myWl = slotWl.find(w => String(w.member_id) === String(currentMember.id));
+      const myWlPos = myWl ? slotWl.findIndex(w => String(w.member_id) === String(currentMember.id)) + 1 : 0;
+      const wlCount = slotWl.length;
+      const myDayBks = allBookings.filter(b =>
+        String(b.member_id) === String(currentMember.id) && b.slot_date === ds && !b.is_mia
+      );
+      const dayFull = myDayBks.length >= 1;
+      const slotDT = new Date(`${ds}T${to24(t)}`);
+      const isPast = now >= new Date(slotDT.getTime() - 5 * 60000);
+      const isToday = ds === todayStr;
+
+      let cellBg = '#fff';
+      let cellContent = '';
+
+      if (dayBlock || slotBlock) {
+        cellBg = '#f5f5f5';
+        cellContent = `<span style="font-size:9px;color:#bbb">🚫</span>`;
+      } else if (isPast) {
+        cellBg = '#fafafa';
+        cellContent = `<span style="font-size:9px;color:#ccc">—</span>`;
+      } else if (myBk) {
+        cellBg = '#e8f5e9';
+        const canCancel = now < new Date(slotDT.getTime() - 12 * 60 * 60000);
+        if (canCancel) {
+          cellContent = `<div style="font-size:10px;color:#1a5c45;font-weight:700">✅ Booked</div>
+            <button onclick="cancelBooking('${myBk.id}')" style="margin-top:3px;font-size:9px;padding:2px 5px;background:#c0392b;color:#fff;border:none;border-radius:4px;cursor:pointer;">✕ Cancel</button>`;
+        } else {
+          cellContent = `<span style="font-size:10px;color:#1a5c45;font-weight:700">✅ Booked</span>`;
+        }
+      } else if (myWl) {
+        cellBg = '#fff8e1';
+        const canCancelWl = now < new Date(slotDT.getTime() - 12 * 60 * 60000);
+        cellContent = `<span style="font-size:9px;color:#f57f17;font-weight:700">⏳ #${myWlPos}</span>`;
+        if (canCancelWl) {
+          cellContent += `<br><button class="wl-cancel-btn" onclick="cancelWaitlist('${myWl.id}')" style="font-size:9px;padding:1px 4px;margin-top:2px;background:#e65100;color:#fff;border:none;border-radius:3px;cursor:pointer;">✕</button>`;
+        }
+      } else if (count >= MAX_PER_SLOT) {
+        cellBg = '#fff3e0';
+        if (!dayFull && !weekFull) {
+          cellContent = `<div style="font-size:9px;color:#e65100">Full ${count}/${MAX_PER_SLOT}</div>
+            <button class="wl-btn" onclick="joinWaitlist('${ds}','${t}')" style="margin-top:2px;font-size:9px;padding:2px 4px;background:#ff9800;color:#fff;border:none;border-radius:3px;cursor:pointer;">⏳ WL</button>`;
+        } else {
+          cellContent = `<span style="font-size:9px;color:#e65100">Full ${count}/${MAX_PER_SLOT}</span>`;
+        }
+      } else if (dayFull) {
+        cellBg = '#fff8e1';
+        cellContent = `<span style="font-size:9px;color:#f9a825">1/day</span>`;
+      } else if (weekFull) {
+        cellBg = '#fff8e1';
+        cellContent = `<span style="font-size:9px;color:#f9a825">${maxPerWeek}/wk</span>`;
+      } else {
+        // Available
+        const spotsLeft = MAX_PER_SLOT - count;
+        cellContent = `<div style="font-size:9px;color:#888">${count}/${MAX_PER_SLOT}</div>
+          <button onclick="bookSlot('${ds}','${t}')" style="margin-top:2px;font-size:10px;padding:3px 6px;background:#1a5c45;color:#fff;border:none;border-radius:4px;font-weight:700;cursor:pointer;">Book</button>`;
+        if (wlCount > 0) {
+          cellContent += `<div style="font-size:9px;color:#ff9800;margin-top:1px">+${wlCount}⏳</div>`;
+        }
+      }
+
+      html += `<td style="padding:4px 3px;text-align:center;vertical-align:middle;background:${cellBg};border-bottom:1px solid #e8e8e8;border-left:1px solid #f0f0f0;">${cellContent}</td>`;
+    });
+
+    html += '</tr>';
+  });
+
+  html += '</tbody></table>';
+  container.innerHTML = html;
 }
 
 // ===================== BOOK / CANCEL =====================
@@ -1359,6 +1483,65 @@ function renderAdminSections() {
   renderMiaTracker();
   populateAdminTimeDropdowns();
   updateBulkPreview();
+  renderAdminAlerts();
+}
+
+function renderAdminAlerts() {
+  const banner = document.getElementById('admin-alerts-banner');
+  if (!banner) return;
+
+  const today = new Date(); today.setHours(0,0,0,0);
+  const twoMonthsLater = new Date(today);
+  twoMonthsLater.setMonth(twoMonthsLater.getMonth() + 2);
+
+  // Members reaching 20th session (non-MIA bookings)
+  const milestone20 = [];
+  allMembers.forEach(m => {
+    const count = allBookings.filter(b => String(b.member_id) === String(m.id) && !b.is_mia).length;
+    if (count >= 20 && count < 25) { // show 20-24 range
+      milestone20.push({ name: m.name, count });
+    }
+  });
+
+  // Members expiring within 2 months
+  const expiringSoon = allMembers.filter(m => {
+    if (!m.expiry_date) return false;
+    const exp = parseLocalDate(m.expiry_date);
+    return exp >= today && exp <= twoMonthsLater;
+  }).sort((a, b) => a.expiry_date.localeCompare(b.expiry_date));
+
+  let html = '';
+
+  if (milestone20.length > 0) {
+    html += `<div style="background:#fff8e1;border:2px solid #f9a825;border-radius:10px;padding:12px 14px;margin-bottom:10px;">
+      <div style="font-size:14px;font-weight:700;color:#6b4c00;margin-bottom:8px;">🏆 Post-Assessment Needed (20th Session)</div>
+      ${milestone20.map(m => `<div style="font-size:13px;padding:4px 0;border-bottom:1px solid #ffe082;color:#333;">
+        👤 <b>${m.name}</b> — <span style="color:#e65100">${m.count} sessions completed</span> — Prepare post-assessment & payment
+      </div>`).join('')}
+    </div>`;
+  }
+
+  if (expiringSoon.length > 0) {
+    html += `<div style="background:#fce4ec;border:2px solid #e91e63;border-radius:10px;padding:12px 14px;margin-bottom:10px;">
+      <div style="font-size:14px;font-weight:700;color:#880e4f;margin-bottom:8px;">⏰ Memberships Expiring Within 2 Months</div>
+      ${expiringSoon.map(m => {
+        const exp = parseLocalDate(m.expiry_date);
+        const days = Math.round((exp - today) / 86400000);
+        const urgent = days <= 30;
+        return `<div style="font-size:13px;padding:4px 0;border-bottom:1px solid #f48fb1;color:#333;">
+          👤 <b>${m.name}</b> — expires <span style="color:${urgent?'#c0392b':'#e91e63'};font-weight:700">${m.expiry_date}</span>
+          <span style="font-size:11px;color:#888">(${days} day${days!==1?'s':''} left)</span>
+        </div>`;
+      }).join('')}
+    </div>`;
+  }
+
+  if (html) {
+    banner.innerHTML = html;
+    banner.style.display = 'block';
+  } else {
+    banner.style.display = 'none';
+  }
 }
 function showAdminTab(name, el) {
   document.querySelectorAll('.admin-subsection').forEach(s => s.style.display = 'none');
@@ -1885,6 +2068,20 @@ function showToast(msg, type = '') {
 
 // ===================== INIT =====================
 loadAll();
+
+// QR Code for the app URL
+(function initQRCode() {
+  const el = document.getElementById('qr-code');
+  if (!el) return;
+  try {
+    new QRCode(el, {
+      text: 'https://tzuchi-singapore.github.io/Bukit-Batok-Gym-Booking-App/',
+      width: 180, height: 180,
+      colorDark: '#0d1f3c', colorLight: '#ffffff',
+      correctLevel: QRCode.CorrectLevel.M
+    });
+  } catch(e) { el.innerHTML = '<p style="font-size:12px;color:#888">QR unavailable</p>'; }
+})();
 
 
 
