@@ -361,7 +361,7 @@ td{padding:5px 3px;text-align:center;border:1px solid #e8eaf0;vertical-align:top
     </div>
     <div class="card"><h3>Member List</h3>
   <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
-    <input type="text" id="member-search" placeholder="🔍 Search by name..."
+    <input type="text" id="admin-member-search" placeholder="🔍 Search by name..."
       oninput="filterMemberList()"
       style="flex:1;min-width:140px;margin:0;padding:10px 14px;font-size:14px;">
     <select id="member-type-filter" onchange="filterMemberList()"
@@ -1486,7 +1486,7 @@ function renderAdminSections() {
   renderAdminAlerts();
 }
 
-function renderAdminAlerts() {
+async function renderAdminAlerts() {
   const banner = document.getElementById('admin-alerts-banner');
   if (!banner) return;
 
@@ -1494,11 +1494,24 @@ function renderAdminAlerts() {
   const twoMonthsLater = new Date(today);
   twoMonthsLater.setMonth(twoMonthsLater.getMonth() + 2);
 
-  // Members reaching 20th session (non-MIA bookings)
+  // Fetch ALL-TIME non-MIA booking counts (not date-filtered) for milestone detection
+  let allTimeCounts = {};
+  try {
+    const url = `${SUPABASE_URL}/rest/v1/bookings?select=member_id&is_mia=eq.false&limit=10000`;
+    const data = await safeFetch(url);
+    if (Array.isArray(data)) {
+      data.forEach(b => {
+        const mid = String(b.member_id);
+        allTimeCounts[mid] = (allTimeCounts[mid] || 0) + 1;
+      });
+    }
+  } catch(e) { console.warn('Could not fetch all-time counts for alerts', e); }
+
+  // Members at 20–39 sessions (flag for post-assessment & payment)
   const milestone20 = [];
   allMembers.forEach(m => {
-    const count = allBookings.filter(b => String(b.member_id) === String(m.id) && !b.is_mia).length;
-    if (count >= 20 && count < 25) { // show 20-24 range
+    const count = allTimeCounts[String(m.id)] || 0;
+    if (count >= 20 && count < 40) {
       milestone20.push({ name: m.name, count });
     }
   });
@@ -2087,7 +2100,7 @@ loadAll();
 
 // ===================== ADMIN MEMBER FILTER =====================
 function filterMemberList() {
-  var search = (document.getElementById('member-search')||{value:''}).value.toLowerCase().trim();
+  var search = (document.getElementById('admin-member-search')||{value:''}).value.toLowerCase().trim();
   var typeFilter = (document.getElementById('member-type-filter')||{value:'all'}).value;
   var list = document.getElementById('admin-member-list');
   if (!list) return;
