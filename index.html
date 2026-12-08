@@ -1115,29 +1115,34 @@ async function bookSlot(date, time) {
   }
 
   try {
+    // 1. INSERT booking into DB
     await sbFetch('bookings', {
       method: 'POST',
       body: { member_id: currentMember.id, slot_date: date, slot_time: time, is_mia: false }
     });
-    // OPTIMISTIC UPDATE: immediately update local state so UI reflects booking
-    // even if the subsequent loadAll() SELECT returns [] due to RLS issues.
-    const optimisticBooking = {
-      id: 'optimistic-' + Date.now(),
+
+    // 2. Add to local cache immediately — do NOT call loadAll() after this,
+    //    because Supabase RLS on the anon key may not return the new row in SELECT,
+    //    causing the booking to visually disappear.
+    const newBooking = {
+      id: 'local-' + Date.now(),
       member_id: currentMember.id,
       slot_date: date,
       slot_time: time,
       is_mia: false,
       created_at: new Date().toISOString()
     };
-    allBookings = [...allBookings, optimisticBooking];
-    // Track this booking so loadAll() can re-inject it if DB SELECT doesn't return it yet
-    _optimisticBookings.push(optimisticBooking);
+    allBookings = [...allBookings, newBooking];
+    _optimisticBookings.push(newBooking);
 
-    // Deduct balance using LOCAL value — don't re-fetch from DB (RLS blocks SELECT).
-    // Write the new balance to DB directly with what we know.
+    // 3. Deduct balance locally and PATCH to DB
     if (currentMember.balance_sessions !== null && currentMember.balance_sessions > 0) {
       const newBal = currentMember.balance_sessions - 1;
-      currentMember.balance_sessions = newBal; // optimistic local deduction
+      currentMember.balance_sessions = newBal;
+      // Also update allMembers cache so loadAll guard works correctly
+      const cached = allMembers.find(m => String(m.id) === String(currentMember.id));
+      if (cached) cached.balance_sessions = newBal;
+      _pendingBalance = newBal;
       try {
         await sbFetch('members', {
           method: 'PATCH',
@@ -1146,19 +1151,25 @@ async function bookSlot(date, time) {
         });
       } catch (balErr) {
         console.error('Balance deduction failed:', balErr.message);
-        // Balance PATCH failed — restore optimistic value and warn
         currentMember.balance_sessions = newBal + 1;
+        if (cached) cached.balance_sessions = newBal + 1;
+        _pendingBalance = newBal + 1;
         showToast('⚠️ Booking saved but balance update failed — please inform staff.', 'warning');
       }
     }
 
+    // 4. Re-render from local cache only — no loadAll()
     renderBookGrid();
     renderMyBookings();
     updateMemberInfo();
     showToast('Booking confirmed! 🎉', 'success');
-    // Lock the deducted balance so loadAll() won't overwrite it with the stale DB value
-    _pendingBalance = currentMember.balance_sessions;
-    await loadAll(); // re-syncs from DB; scroll guard and balance guard preserve state
+
+    // 5. Silently refresh in background after 3s — by then DB should be consistent
+    setTimeout(async () => {
+      _pendingBalance = currentMember ? currentMember.balance_sessions : null;
+      await loadAll();
+    }, 3000);
+
   } catch (e) {
     console.error(e);
     showToast('Booking failed: ' + e.message, 'error');
@@ -1198,16 +1209,15 @@ async function cancelBooking(bookingId) {
     }
     showToast('Booking cancelled.', 'success');
     updateMemberInfo();
-    // Lock restored balance so loadAll() doesn't overwrite with stale DB value
-    if (currentMember && bk && String(bk.member_id) === String(currentMember.id)) {
-      _pendingBalance = currentMember.balance_sessions;
-    }
-    // Reload data first so waitlist is up to date, then promote
-    await loadAll();
-    if (bk && !bk.is_mia) {
-      await promoteFromWaitlist(bk.slot_date, bk.slot_time);
-      await loadAll(); // reload again after promotion to reflect new state
-    }
+    // Refresh in background after 3s, then handle waitlist promotion
+    setTimeout(async () => {
+      _pendingBalance = currentMember ? currentMember.balance_sessions : null;
+      await loadAll();
+      if (bk && !bk.is_mia) {
+        await promoteFromWaitlist(bk.slot_date, bk.slot_time);
+        await loadAll();
+      }
+    }, 3000);
   } catch (e) {
     console.error(e);
     showToast('Cancel failed: ' + e.message, 'error');
