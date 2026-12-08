@@ -567,7 +567,8 @@ let adminMonth = 'this';
 let bulkMonth  = 'this';
 let adminLoggedIn = false;
 let allMembers = [], allBookings = [], allBlocks = [], allAnnouncements = [], allWaitlist = [];
-let _pendingBalance = null; // set after a booking PATCH so loadAll won't overwrite it
+let _pendingBalance = null;    // set after a booking PATCH so loadAll won't overwrite it
+let _optimisticBookings = [];  // bookings added locally but not yet confirmed by DB SELECT
 
 // ===================== TRANSLATIONS =====================
 const T = {
@@ -673,7 +674,22 @@ async function loadAll() {
     // If we had data before and now get none, keep the old data to avoid silently
     // wiping the UI. Optimistic updates in bookSlot/cancelBooking already keep state correct.
     if (members.length > 0 || allMembers.length === 0)   allMembers   = members;
-    if (bookings.length > 0 || allBookings.length === 0)  allBookings  = bookings;
+    if (bookings.length > 0 || allBookings.length === 0) {
+      allBookings = bookings;
+      // Re-inject any optimistic bookings not yet returned by DB SELECT
+      // (Supabase INSERT is instant but SELECT via RLS may lag or exclude the new row)
+      if (_optimisticBookings.length > 0) {
+        const dbIds = new Set(bookings.map(b => `${b.member_id}|${b.slot_date}|${b.slot_time}`));
+        const stillMissing = _optimisticBookings.filter(ob =>
+          !dbIds.has(`${ob.member_id}|${ob.slot_date}|${ob.slot_time}`)
+        );
+        if (stillMissing.length > 0) {
+          allBookings = [...allBookings, ...stillMissing];
+        } else {
+          _optimisticBookings = []; // DB has them now, clear the list
+        }
+      }
+    }
     allBlocks        = blocks;
     allAnnouncements = announcements;
     allWaitlist      = waitlist;
@@ -1114,6 +1130,8 @@ async function bookSlot(date, time) {
       created_at: new Date().toISOString()
     };
     allBookings = [...allBookings, optimisticBooking];
+    // Track this booking so loadAll() can re-inject it if DB SELECT doesn't return it yet
+    _optimisticBookings.push(optimisticBooking);
 
     // Deduct balance using LOCAL value — don't re-fetch from DB (RLS blocks SELECT).
     // Write the new balance to DB directly with what we know.
@@ -1154,6 +1172,10 @@ async function cancelBooking(bookingId) {
     await sbFetch('bookings', { method: 'DELETE', filter: `?id=eq.${bookingId}` });
     // OPTIMISTIC UPDATE: remove booking from local state immediately so UI updates
     allBookings = allBookings.filter(b => String(b.id) !== String(bookingId));
+    // Also remove from optimistic list if it was there
+    if (bk) _optimisticBookings = _optimisticBookings.filter(ob =>
+      !(ob.member_id === bk.member_id && ob.slot_date === bk.slot_date && ob.slot_time === bk.slot_time)
+    );
     renderBookGrid();
     renderMyBookings();
     // Restore balance only for real (non-MIA) bookings
