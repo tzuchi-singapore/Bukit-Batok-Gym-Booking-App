@@ -218,10 +218,6 @@ td{padding:5px 3px;text-align:center;border:1px solid #e8eaf0;vertical-align:top
   <div class="card">
     <h3 id="lbl-my-bookings">My Bookings</h3>
     <p id="lbl-login-first" style="font-size:15px;color:#1a1a1a;font-weight:700;background:#fff3cd;border:2px solid #e6c200;border-radius:10px;padding:12px 14px;margin-bottom:12px">👋 Please login in the Book tab first.</p>
-    <div id="my-month-sel" style="display:none;gap:8px;margin-bottom:10px;flex-wrap:nowrap">
-      <div id="mybtn-this" class="mbtn active" onclick="selectMyMonth('this')">This Month</div>
-      <div id="mybtn-next" class="mbtn" onclick="selectMyMonth('next')">Next Month</div>
-    </div>
     <div id="my-bookings-list"></div>
   </div>
 </div>
@@ -426,10 +422,12 @@ td{padding:5px 3px;text-align:center;border:1px solid #e8eaf0;vertical-align:top
     </select>
     <label>Sessions Balance</label><input type="number" id="edit-member-balance">
     <label>Expiry Date</label><input type="date" id="edit-member-expiry">
+    <div id="edit-member-reset-info" style="font-size:12px;color:#888;margin:4px 0 2px"></div>
     <div style="display:flex;gap:8px;margin-top:8px">
       <button onclick="saveMemberEdit()" style="flex:1;padding:12px;background:#1a5c45;color:#fff;border:none;border-radius:8px;font-size:15px;font-weight:700;font-family:Nunito,sans-serif;cursor:pointer;">Save</button>
       <button onclick="closeModal('edit-member-modal')" style="flex:1;padding:12px;background:#d8d8d8;color:#1a1a1a;border:2px solid #555;border-radius:8px;font-size:16px;font-weight:800;font-family:Nunito,sans-serif;cursor:pointer;">Cancel</button>
     </div>
+    <button onclick="confirmResetSessions()" style="width:100%;margin-top:8px;padding:10px;background:#fff3e0;color:#e65100;border:2px solid #e65100;border-radius:8px;font-size:14px;font-weight:700;font-family:Nunito,sans-serif;cursor:pointer;">🔄 Reset Session Counter</button>
   </div>
 </div>
 
@@ -796,7 +794,6 @@ async function loginMember() {
   currentMember = member;
   document.getElementById('member-info-section').style.display = 'block';
   document.getElementById('lbl-login-first').style.display = 'none';
-  document.getElementById('my-month-sel').style.display = 'flex';
   document.getElementById('tab-waitlist').style.display = 'block';
   document.getElementById('lbl-waitlist-login').style.display = 'none';
   updateMemberInfo();
@@ -812,7 +809,6 @@ function logoutMember() {
   const ms = document.getElementById('member-search'); if (ms) ms.value = '';
   const msel = document.getElementById('member-select'); if (msel) msel.value = '';
   document.getElementById('lbl-login-first').style.display = 'block';
-  document.getElementById('my-month-sel').style.display = 'none';
   document.getElementById('my-bookings-list').innerHTML = '';
   document.getElementById('book-grid').innerHTML = '';
   document.getElementById('tab-waitlist').style.display = 'none';
@@ -1330,44 +1326,55 @@ function renderMyWaitlist() {
     </div>`;
   }).join('');
 }
-function selectMyMonth(w) {
-  myMonth = w;
-  document.getElementById('mybtn-this').className = 'mbtn' + (w === 'this' ? ' active' : '');
-  document.getElementById('mybtn-next').className = 'mbtn' + (w === 'next' ? ' active' : '');
-  renderMyBookings();
-}
-function renderMyBookings() {
+async function renderMyBookings() {
   const list = document.getElementById('my-bookings-list');
   const lbl  = document.getElementById('lbl-login-first');
   if (!currentMember) { list.innerHTML = ''; lbl.style.display = 'block'; return; }
   lbl.style.display = 'none';
 
-  const { year, month } = getMonthInfo(myMonth);
-  const mine = allBookings.filter(b => {
-    if (String(b.member_id) !== String(currentMember.id)) return false;
-    if (b.is_mia && b.slot_time === '00:00') return false; // skip MIA placeholders
-    const d = parseLocalDate(b.slot_date);
-    return d.getFullYear() === year && d.getMonth() === month;
-  }).sort((a, b) => a.slot_date > b.slot_date ? 1 : a.slot_date < b.slot_date ? -1 : 0);
+  list.innerHTML = '<p style="font-size:13px;color:#888;text-align:center;padding:20px">Loading history…</p>';
 
-  if (!mine.length) {
-    list.innerHTML = `<p style="font-size:13px;color:#888">No bookings in ${monthLabel(myMonth)}.</p>`;
+  // Fetch ALL bookings for this member from reset date (or all-time)
+  const resetDate = currentMember.session_reset_date || null;
+  const filter = resetDate
+    ? `?member_id=eq.${currentMember.id}&slot_date=gte.${resetDate}&order=slot_date.asc,slot_time.asc&limit=500`
+    : `?member_id=eq.${currentMember.id}&order=slot_date.asc,slot_time.asc&limit=500`;
+  const allMine = await safeFetch('bookings', { filter }) || [];
+
+  // Filter out MIA placeholder rows (00:00 time), keep real bookings sorted oldest→newest
+  const realBookings = allMine.filter(b => !(b.is_mia && b.slot_time === '00:00'));
+
+  // Number only non-MIA bookings (sessions); MIA gets shown but no session number
+  let sessionNum = 0;
+  const numbered = realBookings.map(b => {
+    if (!b.is_mia) sessionNum++;
+    return { ...b, sessionNum: b.is_mia ? null : sessionNum };
+  });
+
+  // Show newest first for display
+  const display = [...numbered].reverse();
+
+  if (!display.length) {
+    list.innerHTML = '<p style="font-size:13px;color:#888">No session history yet.</p>';
     return;
   }
   const now = new Date();
-  list.innerHTML = mine.map(b => {
-    const slotDT    = new Date(`${b.slot_date}T${to24(b.slot_time)}`);
-    const isPast    = now > slotDT;
-    const canCancel = !b.is_mia && !isPast && now < new Date(slotDT.getTime() - 12 * 60 * 60000);
-    const status    = b.is_mia ? '🔴 MIA' : (isPast ? '✅ Done' : '📌 Upcoming');
-    return `<div class="booking-item">
-      <div class="booking-info">
-        <div class="booking-time">${b.slot_time}</div>
-        <div class="booking-day">${b.slot_date} ${status}</div>
-      </div>
-      ${canCancel ? `<button onclick="cancelBooking('${b.id}')" style="padding:7px 14px;background:#c0392b;color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:700;cursor:pointer;flex-shrink:0;">Cancel</button>` : ''}
-    </div>`;
-  }).join('');
+  const totalSessions = sessionNum;
+  list.innerHTML = `<p style="font-size:12px;color:#1a5c45;font-weight:700;margin-bottom:8px">Total sessions: ${totalSessions}${resetDate ? ` (since reset ${resetDate})` : ''}</p>` +
+    display.map(b => {
+      const slotDT    = new Date(`${b.slot_date}T${to24(b.slot_time)}`);
+      const isPast    = now > slotDT;
+      const canCancel = !b.is_mia && !isPast && now < new Date(slotDT.getTime() - 12 * 60 * 60000);
+      const status    = b.is_mia ? '🔴 MIA' : (isPast ? '✅ Done' : '📌 Upcoming');
+      const sessionLabel = b.sessionNum ? `<span style="font-size:11px;font-weight:700;color:#fff;background:#1a5c45;border-radius:10px;padding:1px 7px;margin-right:4px">Session ${b.sessionNum}</span>` : '';
+      return `<div class="booking-item">
+        <div class="booking-info">
+          <div class="booking-time">${sessionLabel}${b.slot_time}</div>
+          <div class="booking-day">${b.slot_date} · ${DAYS_FULL[parseLocalDate(b.slot_date).getDay()]} ${status}</div>
+        </div>
+        ${canCancel ? `<button onclick="cancelBooking('${b.id}')" style="padding:7px 14px;background:#c0392b;color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:700;cursor:pointer;flex-shrink:0;">Cancel</button>` : ''}
+      </div>`;
+    }).join('');
 }
 
 // ===================== TIMETABLE =====================
@@ -1494,28 +1501,29 @@ async function renderAdminAlerts() {
   const sixWeeksLater = new Date(today);
   sixWeeksLater.setDate(sixWeeksLater.getDate() + 42);
 
-  // Fetch ALL-TIME non-MIA booking counts (not date-filtered) for milestone detection
-  let allTimeCounts = {};
+  // Fetch non-MIA bookings per member from their reset date (or all-time) for milestone detection
+  // Build one query per unique reset date group to minimise round-trips
+  let memberCounts = {}; // member_id → count since reset
   try {
-    const url = `${SUPABASE_URL}/rest/v1/bookings?select=member_id&is_mia=eq.false&limit=10000`;
+    // Fetch all non-MIA bookings (all time, let JS filter by reset date per member)
+    const url = `${SUPABASE_URL}/rest/v1/bookings?select=member_id,slot_date&is_mia=eq.false&limit=10000`;
     const data = await safeFetch(url);
     if (Array.isArray(data)) {
       data.forEach(b => {
         const mid = String(b.member_id);
-        allTimeCounts[mid] = (allTimeCounts[mid] || 0) + 1;
+        const member = allMembers.find(m => String(m.id) === mid);
+        const resetDate = member && member.session_reset_date;
+        if (resetDate && b.slot_date < resetDate) return; // before reset, skip
+        memberCounts[mid] = (memberCounts[mid] || 0) + 1;
       });
     }
-  } catch(e) { console.warn('Could not fetch all-time counts for alerts', e); }
+  } catch(e) { console.warn('Could not fetch counts for alerts', e); }
 
-  // Members whose last 5 sessions put them at a 20-session multiple (flag for post-assessment & payment)
-  // Logic: total count is a multiple of 20, AND count is within the last 5 sessions of that multiple
+  // Members whose session count (since last reset) is within 5 past a 20-session multiple
   const milestone20 = [];
   allMembers.forEach(m => {
-    const count = allTimeCounts[String(m.id)] || 0;
+    const count = memberCounts[String(m.id)] || 0;
     if (count === 0) return;
-    const nextMilestone = Math.ceil(count / 20) * 20;
-    const sessionsUntilMilestone = nextMilestone - count;
-    // Alert if they've hit a milestone (count divisible by 20) or are within 5 sessions past one
     const lastMilestone = Math.floor(count / 20) * 20;
     const sessionsSinceMilestone = count - lastMilestone;
     if (lastMilestone > 0 && sessionsSinceMilestone < 5) {
@@ -1907,6 +1915,10 @@ function openEditMember(id) {
   document.getElementById('edit-member-type').value    = m.member_type || 'normal';
   document.getElementById('edit-member-balance').value = m.balance_sessions || '';
   document.getElementById('edit-member-expiry').value  = m.expiry_date || '';
+  const resetInfo = document.getElementById('edit-member-reset-info');
+  resetInfo.textContent = m.session_reset_date
+    ? `🔄 Session counter last reset: ${m.session_reset_date}`
+    : '🔄 Session counter: never reset (counting from first session)';
   document.getElementById('edit-member-modal').classList.add('open');
 }
 async function saveMemberEdit() {
@@ -1922,6 +1934,18 @@ async function saveMemberEdit() {
   showToast('Member updated', 'success');
   closeModal('edit-member-modal');
   await loadAll(); renderAdminMembers();
+}
+async function confirmResetSessions() {
+  const id   = document.getElementById('edit-member-id').value;
+  const name = document.getElementById('edit-member-name').value.trim();
+  if (!confirm(`Reset session counter for ${name}?\n\nTheir history will restart from Session 1 from today onwards.\n\nThis cannot be undone.`)) return;
+  const today = new Date().toISOString().split('T')[0];
+  await sbFetch('members', { method: 'PATCH', filter: `?id=eq.${id}`, body: { session_reset_date: today } });
+  // Update local cache
+  const m = allMembers.find(x => String(x.id) === String(id));
+  if (m) m.session_reset_date = today;
+  document.getElementById('edit-member-reset-info').textContent = `🔄 Session counter last reset: ${today}`;
+  showToast(`Session counter reset for ${name}. Counting from Session 1 today.`, 'success');
 }
 
 // ===================== BLOCKS =====================
