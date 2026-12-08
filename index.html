@@ -567,6 +567,7 @@ let adminMonth = 'this';
 let bulkMonth  = 'this';
 let adminLoggedIn = false;
 let allMembers = [], allBookings = [], allBlocks = [], allAnnouncements = [], allWaitlist = [];
+let _pendingBalance = null; // set after a booking PATCH so loadAll won't overwrite it
 
 // ===================== TRANSLATIONS =====================
 const T = {
@@ -678,18 +679,24 @@ async function loadAll() {
     allWaitlist      = waitlist;
 
     // Re-sync currentMember from fresh DB data, but PRESERVE our optimistic balance.
-    // If DB returns a higher balance than what we have locally, it means our PATCH
-    // hasn't been reflected yet — keep the lower local value to avoid showing wrong balance.
+    // _pendingBalance is set by bookSlot/cancelBooking right before calling loadAll()
+    // so that the DB round-trip doesn't overwrite the balance we already applied locally.
     if (currentMember) {
       const fresh = allMembers.find(m => String(m.id) === String(currentMember.id));
       if (fresh) {
-        const localBal = currentMember.balance_sessions;
+        const preservedBal = _pendingBalance !== null ? _pendingBalance : currentMember.balance_sessions;
         currentMember = { ...fresh };
-        // Keep whichever balance is lower (our optimistic deduction vs DB)
-        if (localBal !== null && fresh.balance_sessions !== null && localBal < fresh.balance_sessions) {
-          currentMember.balance_sessions = localBal;
+        // If we have a pending (optimistic) balance that is LOWER than what DB returned,
+        // it means our PATCH hasn't propagated yet — keep our value.
+        if (preservedBal !== null && fresh.balance_sessions !== null && preservedBal < fresh.balance_sessions) {
+          currentMember.balance_sessions = preservedBal;
+        }
+        // Also preserve any in-memory extras (e.g. _historyOffset) that DB won't have
+        if (currentMember._historyOffset === undefined && preservedBal !== undefined) {
+          currentMember._historyOffset = currentMember._historyOffset || 0;
         }
       }
+      _pendingBalance = null; // consumed
     }
 
     populateMemberDropdowns();
@@ -1131,7 +1138,9 @@ async function bookSlot(date, time) {
     renderMyBookings();
     updateMemberInfo();
     showToast('Booking confirmed! 🎉', 'success');
-    await loadAll(); // re-syncs from DB; scroll guard and data guard preserve state
+    // Lock the deducted balance so loadAll() won't overwrite it with the stale DB value
+    _pendingBalance = currentMember.balance_sessions;
+    await loadAll(); // re-syncs from DB; scroll guard and balance guard preserve state
   } catch (e) {
     console.error(e);
     showToast('Booking failed: ' + e.message, 'error');
@@ -1149,18 +1158,28 @@ async function cancelBooking(bookingId) {
     renderMyBookings();
     // Restore balance only for real (non-MIA) bookings
     if (bk && !bk.is_mia) {
-      // Fetch FRESH member data from DB before restoring (avoid stale cache)
-      const freshMembers = await sbFetch('members', { filter: `?id=eq.${bk.member_id}` });
-      const owner = freshMembers && freshMembers[0];
+      // Use allMembers cache (RLS blocks SELECT on members for anon key)
+      const owner = allMembers.find(m => String(m.id) === String(bk.member_id));
       if (owner && owner.balance_sessions !== null) {
+        const restoredBal = owner.balance_sessions + 1;
         await sbFetch('members', {
           method: 'PATCH',
           filter: `?id=eq.${owner.id}`,
-          body: { balance_sessions: owner.balance_sessions + 1 }
+          body: { balance_sessions: restoredBal }
         });
+        // Update local caches immediately
+        owner.balance_sessions = restoredBal;
+        if (currentMember && String(currentMember.id) === String(owner.id)) {
+          currentMember.balance_sessions = restoredBal;
+        }
       }
     }
     showToast('Booking cancelled.', 'success');
+    updateMemberInfo();
+    // Lock restored balance so loadAll() doesn't overwrite with stale DB value
+    if (currentMember && bk && String(bk.member_id) === String(currentMember.id)) {
+      _pendingBalance = currentMember.balance_sessions;
+    }
     // Reload data first so waitlist is up to date, then promote
     await loadAll();
     if (bk && !bk.is_mia) {
