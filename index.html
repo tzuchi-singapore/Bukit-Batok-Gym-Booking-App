@@ -1491,8 +1491,8 @@ async function renderAdminAlerts() {
   if (!banner) return;
 
   const today = new Date(); today.setHours(0,0,0,0);
-  const twoMonthsLater = new Date(today);
-  twoMonthsLater.setMonth(twoMonthsLater.getMonth() + 2);
+  const sixWeeksLater = new Date(today);
+  sixWeeksLater.setDate(sixWeeksLater.getDate() + 42);
 
   // Fetch ALL-TIME non-MIA booking counts (not date-filtered) for milestone detection
   let allTimeCounts = {};
@@ -1507,36 +1507,43 @@ async function renderAdminAlerts() {
     }
   } catch(e) { console.warn('Could not fetch all-time counts for alerts', e); }
 
-  // Members at 20–39 sessions (flag for post-assessment & payment)
+  // Members whose last 5 sessions put them at a 20-session multiple (flag for post-assessment & payment)
+  // Logic: total count is a multiple of 20, AND count is within the last 5 sessions of that multiple
   const milestone20 = [];
   allMembers.forEach(m => {
     const count = allTimeCounts[String(m.id)] || 0;
-    if (count >= 20 && count < 40) {
-      milestone20.push({ name: m.name, count });
+    if (count === 0) return;
+    const nextMilestone = Math.ceil(count / 20) * 20;
+    const sessionsUntilMilestone = nextMilestone - count;
+    // Alert if they've hit a milestone (count divisible by 20) or are within 5 sessions past one
+    const lastMilestone = Math.floor(count / 20) * 20;
+    const sessionsSinceMilestone = count - lastMilestone;
+    if (lastMilestone > 0 && sessionsSinceMilestone < 5) {
+      milestone20.push({ name: m.name, count, milestone: lastMilestone });
     }
   });
 
-  // Members expiring within 2 months
+  // Members expiring within 6 weeks
   const expiringSoon = allMembers.filter(m => {
     if (!m.expiry_date) return false;
     const exp = parseLocalDate(m.expiry_date);
-    return exp >= today && exp <= twoMonthsLater;
+    return exp >= today && exp <= sixWeeksLater;
   }).sort((a, b) => a.expiry_date.localeCompare(b.expiry_date));
 
   let html = '';
 
   if (milestone20.length > 0) {
     html += `<div style="background:#fff8e1;border:2px solid #f9a825;border-radius:10px;padding:12px 14px;margin-bottom:10px;">
-      <div style="font-size:14px;font-weight:700;color:#6b4c00;margin-bottom:8px;">🏆 Post-Assessment Needed (20th Session)</div>
+      <div style="font-size:14px;font-weight:700;color:#6b4c00;margin-bottom:8px;">🏆 Post-Assessment Needed (20-Session Milestone)</div>
       ${milestone20.map(m => `<div style="font-size:13px;padding:4px 0;border-bottom:1px solid #ffe082;color:#333;">
-        👤 <b>${m.name}</b> — <span style="color:#e65100">${m.count} sessions completed</span> — Prepare post-assessment & payment
+        👤 <b>${m.name}</b> — <span style="color:#e65100">${m.count} sessions completed</span> (reached ${m.milestone}-session milestone) — Prepare post-assessment & payment
       </div>`).join('')}
     </div>`;
   }
 
   if (expiringSoon.length > 0) {
     html += `<div style="background:#fce4ec;border:2px solid #e91e63;border-radius:10px;padding:12px 14px;margin-bottom:10px;">
-      <div style="font-size:14px;font-weight:700;color:#880e4f;margin-bottom:8px;">⏰ Memberships Expiring Within 2 Months</div>
+      <div style="font-size:14px;font-weight:700;color:#880e4f;margin-bottom:8px;">⏰ Memberships Expiring Within 6 Weeks</div>
       ${expiringSoon.map(m => {
         const exp = parseLocalDate(m.expiry_date);
         const days = Math.round((exp - today) / 86400000);
