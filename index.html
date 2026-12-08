@@ -674,14 +674,22 @@ async function loadAll() {
     // If we had data before and now get none, keep the old data to avoid silently
     // wiping the UI. Optimistic updates in bookSlot/cancelBooking already keep state correct.
     if (members.length > 0 || allMembers.length === 0)   allMembers   = members;
-    if (bookings.length > 0 || allBookings.length === 0) {
-      allBookings = bookings;
+
+    // Normalize slot_time from DB (may be '13:15:00' 24h) to 12h format ('1:15pm')
+    // so it matches TIMES_WEEKDAY constants used in renderBookGrid comparisons
+    const normalizedBookings = bookings.map(b => ({
+      ...b,
+      slot_time: normalizeSlotTime(b.slot_time)
+    }));
+
+    if (normalizedBookings.length > 0 || allBookings.length === 0) {
+      allBookings = normalizedBookings;
       // Re-inject any optimistic bookings not yet returned by DB SELECT
       // (Supabase INSERT is instant but SELECT via RLS may lag or exclude the new row)
       if (_optimisticBookings.length > 0) {
-        const dbIds = new Set(bookings.map(b => `${b.member_id}|${b.slot_date}|${b.slot_time}`));
+        const dbIds = new Set(normalizedBookings.map(b => `${b.member_id}|${b.slot_date}|${b.slot_time}`));
         const stillMissing = _optimisticBookings.filter(ob =>
-          !dbIds.has(`${ob.member_id}|${ob.slot_date}|${ob.slot_time}`)
+          !dbIds.has(`${ob.member_id}|${ob.slot_date}|${normalizeSlotTime(ob.slot_time)}`)
         );
         if (stillMissing.length > 0) {
           allBookings = [...allBookings, ...stillMissing];
@@ -690,9 +698,9 @@ async function loadAll() {
         }
       }
     }
-    allBlocks        = blocks;
+    allBlocks        = blocks.map(b => ({ ...b, block_time: b.block_time ? normalizeSlotTime(b.block_time) : null }));
     allAnnouncements = announcements;
-    allWaitlist      = waitlist;
+    allWaitlist      = waitlist.map(w => ({ ...w, slot_time: normalizeSlotTime(w.slot_time) }));
 
     // Re-sync currentMember from fresh DB data, but PRESERVE our optimistic balance.
     // _pendingBalance is set by bookSlot/cancelBooking right before calling loadAll()
@@ -769,6 +777,9 @@ function timeToMinutes(t) {
   return h * 60 + m;
 }
 function to24(t) {
+  if (!t) return '00:00:00';
+  // Already in HH:MM or HH:MM:SS format (from DB time column)
+  if (/^\d{2}:\d{2}/.test(t)) return t.length === 5 ? t + ':00' : t;
   const x = t.match(/^(\d+)(?::(\d+))?(am|pm)$/i);
   if (!x) return '00:00:00';
   let h = parseInt(x[1]);
@@ -776,6 +787,26 @@ function to24(t) {
   if (ap === 'pm' && h !== 12) h += 12;
   if (ap === 'am' && h === 12) h = 0;
   return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:00`;
+}
+// Convert HH:MM:SS or HH:MM (24h) to 12h format like "1:15pm"
+function to12h(t) {
+  if (!t) return t;
+  // Already in 12h format (e.g. '1:15pm') — return as-is
+  if (/^\d+:\d+(am|pm)$/i.test(t)) return t.toLowerCase();
+  // Parse HH:MM or HH:MM:SS
+  const parts = t.split(':');
+  if (parts.length < 2) return t;
+  let h = parseInt(parts[0]), m = parseInt(parts[1]);
+  const ap = h >= 12 ? 'pm' : 'am';
+  if (h === 0) h = 12;
+  else if (h > 12) h -= 12;
+  return `${h}:${String(m).padStart(2,'0')}${ap}`;
+}
+// Normalize a slot_time value from DB to match TIMES_WEEKDAY / TIMES_SATURDAY format
+function normalizeSlotTime(t) {
+  if (!t) return t;
+  if (/^\d+:\d+(am|pm)$/i.test(t)) return t.toLowerCase(); // already 12h
+  return to12h(t); // convert from 24h
 }
 function monthLabel(which) {
   const { year, month } = getMonthInfo(which);
@@ -1116,19 +1147,22 @@ async function bookSlot(date, time) {
 
   try {
     // 1. INSERT booking into DB
+    // Store slot_time in 24h format for DB (handles both time and text column types)
+    const slotTime24 = to24(time); // e.g. '13:15:00'
     await sbFetch('bookings', {
       method: 'POST',
-      body: { member_id: currentMember.id, slot_date: date, slot_time: time, is_mia: false }
+      body: { member_id: currentMember.id, slot_date: date, slot_time: slotTime24, is_mia: false }
     });
 
-    // 2. Add to local cache immediately — do NOT call loadAll() after this,
-    //    because Supabase RLS on the anon key may not return the new row in SELECT,
-    //    causing the booking to visually disappear.
+    // 2. Add to local cache immediately using 12h format (matches TIMES_WEEKDAY constants)
+    //    Do NOT call loadAll() after this — Supabase RLS on anon key may block SELECT,
+    //    causing the booking to visually disappear. We render from local cache instead.
+    const slotTime12 = normalizeSlotTime(time); // normalize to '1:15pm' format
     const newBooking = {
       id: 'local-' + Date.now(),
       member_id: currentMember.id,
       slot_date: date,
-      slot_time: time,
+      slot_time: slotTime12,
       is_mia: false,
       created_at: new Date().toISOString()
     };
@@ -1164,11 +1198,12 @@ async function bookSlot(date, time) {
     updateMemberInfo();
     showToast('Booking confirmed! 🎉', 'success');
 
-    // 5. Silently refresh in background after 3s — by then DB should be consistent
+    // 5. Silently refresh in background after 5s — by then DB should be consistent
+    //    Keep _pendingBalance set so loadAll() doesn't overwrite our deducted balance
     setTimeout(async () => {
-      _pendingBalance = currentMember ? currentMember.balance_sessions : null;
+      if (currentMember) _pendingBalance = currentMember.balance_sessions;
       await loadAll();
-    }, 3000);
+    }, 5000);
 
   } catch (e) {
     console.error(e);
@@ -1259,7 +1294,7 @@ async function joinWaitlist(date, time) {
   try {
     await sbFetch('waitlist', {
       method: 'POST',
-      body: { member_id: currentMember.id, slot_date: date, slot_time: time }
+      body: { member_id: currentMember.id, slot_date: date, slot_time: to24(time) }
     });
     // Compute position
     await loadAll();
@@ -1318,10 +1353,10 @@ async function promoteFromWaitlist(slot_date, slot_time) {
   }
 
   try {
-    // Create the booking for the promoted member
+    // Create the booking for the promoted member (use 24h for DB)
     await sbFetch('bookings', {
       method: 'POST',
-      body: { member_id: first.member_id, slot_date, slot_time, is_mia: false }
+      body: { member_id: first.member_id, slot_date, slot_time: to24(slot_time), is_mia: false }
     });
     // Deduct balance
     if (promotedMember.balance_sessions !== null && promotedMember.balance_sessions > 0) {
@@ -1814,10 +1849,10 @@ async function adminAddBooking() {
   const time = document.getElementById('admin-add-time').value;
   if (!mid || !date || !time) { showToast('Fill all fields', 'warning'); return; }
   try {
-    await sbFetch('bookings', { method: 'POST', body: { member_id: mid, slot_date: date, slot_time: time, is_mia: false } });
+    await sbFetch('bookings', { method: 'POST', body: { member_id: mid, slot_date: date, slot_time: to24(time), is_mia: false } });
 
-    // OPTIMISTIC UPDATE: immediately reflect booking in UI
-    allBookings = [...allBookings, { id: 'opt-' + Date.now(), member_id: mid, slot_date: date, slot_time: time, is_mia: false, created_at: new Date().toISOString() }];
+    // OPTIMISTIC UPDATE: immediately reflect booking in UI (use normalized 12h for local cache)
+    allBookings = [...allBookings, { id: 'opt-' + Date.now(), member_id: mid, slot_date: date, slot_time: normalizeSlotTime(time), is_mia: false, created_at: new Date().toISOString() }];
     renderBookGrid();
 
     // Deduct balance using LOCAL allMembers data (avoid RLS-blocked SELECT)
@@ -2058,13 +2093,14 @@ async function addBlock() {
   if (!date) { showToast('Select a date', 'warning'); return; }
 
   // Query Supabase DIRECTLY for affected bookings (don't rely on possibly-stale allBookings)
+  // Use 24h format for DB query since slot_time may be stored as HH:MM:SS
   const filter = time
-    ? `?slot_date=eq.${date}&slot_time=eq.${time}`
+    ? `?slot_date=eq.${date}&slot_time=eq.${to24(time)}`
     : `?slot_date=eq.${date}`;
   const affected = await safeFetch('bookings', { filter }) || [];
 
-  // Save the block
-  await sbFetch('blocked_slots', { method: 'POST', body: { block_date: date, block_time: time || null, reason: reason || 'Blocked' } });
+  // Save the block (store time in 24h format for DB consistency)
+  await sbFetch('blocked_slots', { method: 'POST', body: { block_date: date, block_time: time ? to24(time) : null, reason: reason || 'Blocked' } });
 
   // Cancel affected bookings and restore sessions
   let restored = 0;
