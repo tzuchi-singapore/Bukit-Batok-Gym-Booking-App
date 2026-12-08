@@ -1931,36 +1931,42 @@ async function addBlock() {
   const reason = document.getElementById('block-reason').value.trim();
   if (!date) { showToast('Select a date', 'warning'); return; }
 
-  // Find bookings that will be affected by this block BEFORE saving it
-  const affected = allBookings.filter(b => {
-    if (b.slot_date !== date) return false;
-    if (!time) return true; // blocking whole day — all slots affected
-    return b.slot_time === time; // blocking specific slot
-  });
+  // Query Supabase DIRECTLY for affected bookings (don't rely on possibly-stale allBookings)
+  const filter = time
+    ? `?slot_date=eq.${date}&slot_time=eq.${time}`
+    : `?slot_date=eq.${date}`;
+  const affected = await safeFetch('bookings', { filter }) || [];
 
   // Save the block
   await sbFetch('blocked_slots', { method: 'POST', body: { block_date: date, block_time: time || null, reason: reason || 'Blocked' } });
 
   // Cancel affected bookings and restore sessions
-  if (affected.length > 0) {
-    let restored = 0;
-    for (const bk of affected) {
-      // Delete the booking
-      await sbFetch('bookings', { method: 'DELETE', filter: `?id=eq.${bk.id}` });
-      // Restore session balance (only for non-MIA bookings)
-      if (!bk.is_mia) {
-        const freshMembers = await sbFetch('members', { filter: `?id=eq.${bk.member_id}` });
-        const owner = freshMembers && freshMembers[0];
-        if (owner && owner.balance_sessions !== null) {
-          await sbFetch('members', {
-            method: 'PATCH',
-            filter: `?id=eq.${owner.id}`,
-            body: { balance_sessions: owner.balance_sessions + 1 }
-          });
-          restored++;
+  let restored = 0;
+  for (const bk of affected) {
+    // Delete the booking
+    await sbFetch('bookings', { method: 'DELETE', filter: `?id=eq.${bk.id}` });
+    // Restore session balance for non-MIA bookings
+    // Use allMembers cache (RLS blocks SELECT on members for non-logged-in queries)
+    if (!bk.is_mia) {
+      const owner = allMembers.find(m => String(m.id) === String(bk.member_id));
+      if (owner && owner.balance_sessions !== null) {
+        const newBal = owner.balance_sessions + 1;
+        await sbFetch('members', {
+          method: 'PATCH',
+          filter: `?id=eq.${owner.id}`,
+          body: { balance_sessions: newBal }
+        });
+        // Update local cache immediately so subsequent iterations see correct balance
+        owner.balance_sessions = newBal;
+        if (currentMember && String(currentMember.id) === String(owner.id)) {
+          currentMember.balance_sessions = newBal;
         }
+        restored++;
       }
     }
+  }
+
+  if (affected.length > 0) {
     showToast(`Block added. ${affected.length} booking${affected.length !== 1 ? 's' : ''} cancelled, ${restored} session${restored !== 1 ? 's' : ''} returned.`, 'success');
   } else {
     showToast('Block added', 'success');
