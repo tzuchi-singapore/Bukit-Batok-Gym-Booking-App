@@ -1326,47 +1326,51 @@ function renderMyWaitlist() {
     </div>`;
   }).join('');
 }
-async function renderMyBookings() {
+function renderMyBookings() {
   const list = document.getElementById('my-bookings-list');
   const lbl  = document.getElementById('lbl-login-first');
   if (!currentMember) { list.innerHTML = ''; lbl.style.display = 'block'; return; }
   lbl.style.display = 'none';
 
-  list.innerHTML = '<p style="font-size:13px;color:#888;text-align:center;padding:20px">Loading history…</p>';
-
-  // Fetch ALL bookings for this member from reset date (or all-time)
+  // Use allBookings (cached, date-filtered from today-14days) for the main view.
+  // Full history is loaded separately by loadMyHistory() when the My tab is opened.
   const resetDate = currentMember.session_reset_date || null;
-  const filter = resetDate
-    ? `?member_id=eq.${currentMember.id}&slot_date=gte.${resetDate}&order=slot_date.asc,slot_time.asc&limit=500`
-    : `?member_id=eq.${currentMember.id}&order=slot_date.asc,slot_time.asc&limit=500`;
-  const allMine = await safeFetch('bookings', { filter }) || [];
+  let mine = allBookings.filter(b => {
+    if (String(b.member_id) !== String(currentMember.id)) return false;
+    if (b.is_mia && b.slot_time === '00:00') return false;
+    if (resetDate && b.slot_date < resetDate) return false;
+    return true;
+  }).sort((a, b) => a.slot_date > b.slot_date ? 1 : a.slot_date < b.slot_date ? -1 : 0);
 
-  // Filter out MIA placeholder rows (00:00 time), keep real bookings sorted oldest→newest
-  const realBookings = allMine.filter(b => !(b.is_mia && b.slot_time === '00:00'));
+  if (!mine.length) {
+    list.innerHTML = '<p style="font-size:13px;color:#888">No recent bookings. <button onclick="loadMyHistory()" style="background:none;border:none;color:#1a5c45;font-weight:700;cursor:pointer;text-decoration:underline;font-size:13px">Load full history</button></p>';
+    return;
+  }
 
-  // Number only non-MIA bookings (sessions); MIA gets shown but no session number
-  let sessionNum = 0;
-  const numbered = realBookings.map(b => {
+  // Number the non-MIA bookings using the history offset stored from loadMyHistory
+  const historyOffset = currentMember._historyOffset || 0;
+  let sessionNum = historyOffset;
+  const numbered = mine.map(b => {
     if (!b.is_mia) sessionNum++;
     return { ...b, sessionNum: b.is_mia ? null : sessionNum };
   });
 
-  // Show newest first for display
-  const display = [...numbered].reverse();
-
-  if (!display.length) {
-    list.innerHTML = '<p style="font-size:13px;color:#888">No session history yet.</p>';
-    return;
-  }
+  const display = [...numbered].reverse(); // newest first
   const now = new Date();
   const totalSessions = sessionNum;
-  list.innerHTML = `<p style="font-size:12px;color:#1a5c45;font-weight:700;margin-bottom:8px">Total sessions: ${totalSessions}${resetDate ? ` (since reset ${resetDate})` : ''}</p>` +
+  list.innerHTML =
+    `<p style="font-size:12px;color:#1a5c45;font-weight:700;margin-bottom:8px">
+      Total sessions: ${totalSessions}${resetDate ? ` (since reset ${resetDate})` : ''}
+      &nbsp;·&nbsp;<button onclick="loadMyHistory()" style="background:none;border:none;color:#1a5c45;font-weight:700;cursor:pointer;text-decoration:underline;font-size:12px">Load full history</button>
+    </p>` +
     display.map(b => {
       const slotDT    = new Date(`${b.slot_date}T${to24(b.slot_time)}`);
       const isPast    = now > slotDT;
       const canCancel = !b.is_mia && !isPast && now < new Date(slotDT.getTime() - 12 * 60 * 60000);
       const status    = b.is_mia ? '🔴 MIA' : (isPast ? '✅ Done' : '📌 Upcoming');
-      const sessionLabel = b.sessionNum ? `<span style="font-size:11px;font-weight:700;color:#fff;background:#1a5c45;border-radius:10px;padding:1px 7px;margin-right:4px">Session ${b.sessionNum}</span>` : '';
+      const sessionLabel = b.sessionNum
+        ? `<span style="font-size:11px;font-weight:700;color:#fff;background:#1a5c45;border-radius:10px;padding:1px 7px;margin-right:4px">Session ${b.sessionNum}</span>`
+        : '';
       return `<div class="booking-item">
         <div class="booking-info">
           <div class="booking-time">${sessionLabel}${b.slot_time}</div>
@@ -1375,6 +1379,53 @@ async function renderMyBookings() {
         ${canCancel ? `<button onclick="cancelBooking('${b.id}')" style="padding:7px 14px;background:#c0392b;color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:700;cursor:pointer;flex-shrink:0;">Cancel</button>` : ''}
       </div>`;
     }).join('');
+}
+
+async function loadMyHistory() {
+  if (!currentMember) return;
+  const list = document.getElementById('my-bookings-list');
+  list.innerHTML = '<p style="font-size:13px;color:#888;text-align:center;padding:20px">Loading full history…</p>';
+  const resetDate = currentMember.session_reset_date || null;
+  const filter = resetDate
+    ? `?member_id=eq.${currentMember.id}&slot_date=gte.${resetDate}&order=slot_date.asc,slot_time.asc&limit=500`
+    : `?member_id=eq.${currentMember.id}&order=slot_date.asc,slot_time.asc&limit=500`;
+  const allMine = await safeFetch('bookings', { filter }) || [];
+  const realBookings = allMine.filter(b => !(b.is_mia && b.slot_time === '00:00'));
+
+  let sessionNum = 0;
+  const numbered = realBookings.map(b => {
+    if (!b.is_mia) sessionNum++;
+    return { ...b, sessionNum: b.is_mia ? null : sessionNum };
+  });
+
+  // Store total so renderMyBookings can offset session numbers correctly
+  currentMember._historyOffset = 0; // full history loaded, offset from 0
+  // Merge full history into allBookings cache (replace this member's entries)
+  allBookings = allBookings.filter(b => String(b.member_id) !== String(currentMember.id));
+  allBookings = [...allBookings, ...allMine];
+
+  const display = [...numbered].reverse();
+  const now = new Date();
+  const totalSessions = sessionNum;
+  list.innerHTML =
+    `<p style="font-size:12px;color:#1a5c45;font-weight:700;margin-bottom:8px">Total sessions: ${totalSessions}${resetDate ? ` (since reset ${resetDate})` : ' (all time)'}</p>` +
+    (display.length === 0 ? '<p style="font-size:13px;color:#888">No session history yet.</p>' :
+    display.map(b => {
+      const slotDT    = new Date(`${b.slot_date}T${to24(b.slot_time)}`);
+      const isPast    = now > slotDT;
+      const canCancel = !b.is_mia && !isPast && now < new Date(slotDT.getTime() - 12 * 60 * 60000);
+      const status    = b.is_mia ? '🔴 MIA' : (isPast ? '✅ Done' : '📌 Upcoming');
+      const sessionLabel = b.sessionNum
+        ? `<span style="font-size:11px;font-weight:700;color:#fff;background:#1a5c45;border-radius:10px;padding:1px 7px;margin-right:4px">Session ${b.sessionNum}</span>`
+        : '';
+      return `<div class="booking-item">
+        <div class="booking-info">
+          <div class="booking-time">${sessionLabel}${b.slot_time}</div>
+          <div class="booking-day">${b.slot_date} · ${DAYS_FULL[parseLocalDate(b.slot_date).getDay()]} ${status}</div>
+        </div>
+        ${canCancel ? `<button onclick="cancelBooking('${b.id}')" style="padding:7px 14px;background:#c0392b;color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:700;cursor:pointer;flex-shrink:0;">Cancel</button>` : ''}
+      </div>`;
+    }).join(''));
 }
 
 // ===================== TIMETABLE =====================
